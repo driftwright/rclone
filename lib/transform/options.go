@@ -3,17 +3,23 @@ package transform
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/lib/encoder"
 )
 
 type transform struct {
-	key   Algo   // for example, "prefix"
-	value string // for example, "some_prefix_"
-	tag   tag    // file, dir, or all
+	key         Algo           // for example, "prefix"
+	value       string         // for example, "some_prefix_"
+	tag         tag            // file, dir, or all
+	re          *regexp.Regexp // compiled pattern for ConvRegex
+	replacement string         // replacement for ConvRegex
 }
 
 // tag controls which part of the file path is affected (file, dir, all)
@@ -87,7 +93,48 @@ func parse(s string) (t transform, err error) {
 	}
 	s = t.parseTag(s)
 	err = t.parseKeyVal(s)
+	if err != nil {
+		return t, err
+	}
+	err = t.validate()
 	return t, err
+}
+
+// validate checks that the value is valid for algorithms which need a
+// well formed one, so a bad flag is rejected before any file is renamed.
+func (t *transform) validate() error {
+	switch t.key {
+	case ConvFindReplace:
+		if len(strings.Split(t.value, ":")) != 2 {
+			return fmt.Errorf("invalid replace %q: need exactly one ':'", t.value)
+		}
+	case ConvRegex:
+		split := strings.Split(t.value, "/")
+		if len(split) != 2 {
+			return fmt.Errorf("invalid regex %q: need exactly one '/'", t.value)
+		}
+		re, err := regexp.Compile(split[0])
+		if err != nil {
+			return fmt.Errorf("invalid regex %q: %w", t.value, err)
+		}
+		t.re = re
+		t.replacement = split[1]
+	case ConvTruncate, ConvTruncateKeepExtension, ConvTruncateBytes, ConvTruncateBytesKeepExtension:
+		if _, err := strconv.Atoi(t.value); err != nil {
+			return fmt.Errorf("invalid %s %q: %w", t.key.String(), t.value, err)
+		}
+	case ConvEncoder, ConvDecoder:
+		var enc encoder.MultiEncoder
+		if err := enc.Set(t.value); err != nil {
+			return fmt.Errorf("invalid %s %q: %w", t.key.String(), t.value, err)
+		}
+	case ConvCharmap:
+		var cmapType CharmapChoices
+		if err := cmapType.Set(t.value); err != nil {
+			return fmt.Errorf("invalid charmap %q: %w", t.value, err)
+		}
+	}
+	return nil
 }
 
 // parse the tag (file/dir/all), set the option accordingly, and return the trimmed string

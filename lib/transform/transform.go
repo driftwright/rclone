@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os/exec"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +51,7 @@ func Path(ctx context.Context, s string, isDir bool) string {
 	if err != nil {
 		err = fs.CountError(ctx, err)
 		fs.Errorf(s, "Failed to parse transform flags: %v", err)
+		return s
 	}
 	for _, t := range opt {
 		if isDir && t.tag == file {
@@ -233,12 +233,10 @@ func transformPathSegment(s string, t transform) (string, error) {
 	case ConvDate:
 		return s + AppyTimeGlobs(t.value, time.Now()), nil
 	case ConvRegex:
-		split := strings.Split(t.value, "/")
-		if len(split) != 2 {
-			return s, fmt.Errorf("regex syntax error: %v", t.value)
+		if t.re == nil {
+			return s, fmt.Errorf("regex was not compiled: %v", t.value)
 		}
-		re := regexp.MustCompile(split[0])
-		return re.ReplaceAllString(s, split[1]), nil
+		return t.re.ReplaceAllString(s, t.replacement), nil
 	case ConvCommand:
 		return mapper(s, t.value)
 	default:

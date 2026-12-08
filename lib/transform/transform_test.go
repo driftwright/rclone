@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/lib/encoder"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -219,6 +220,63 @@ func TestDotSegments(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestInvalidOptions(t *testing.T) {
+	for _, s := range []string{
+		"regex=[/x",
+		"regex=abc",
+		"regex=a/b/c",
+		"replace=x",
+		"replace=a:b:c",
+		"truncate=abc",
+		"truncate_keep_extension=x",
+		"truncate_bytes=1.5",
+		"truncate_bytes_keep_extension=",
+		"encoder=Bogus",
+		"decoder=Bogus",
+		"charmap=nope",
+	} {
+		t.Run(s, func(t *testing.T) {
+			require.NotPanics(t, func() {
+				ctx := context.Background()
+				assert.Error(t, SetOptions(ctx, s), s)
+			})
+		})
+	}
+}
+
+func TestValidOptions(t *testing.T) {
+	for _, s := range []string{
+		"regex=[\\.\\w]/ab",
+		"replace=a:b",
+		"truncate=5",
+		"encoder=Slash,Dot",
+		"charmap=ISO-8859-7",
+	} {
+		t.Run(s, func(t *testing.T) {
+			ctx := context.Background()
+			assert.NoError(t, SetOptions(ctx, s), s)
+		})
+	}
+}
+
+// A flag which fails to parse must leave the name unchanged rather than
+// applying the transforms which happened to parse before it.
+func TestFailedParseLeavesNameUnchanged(t *testing.T) {
+	ctx, ci := fs.AddConfig(context.Background())
+	ci.NameTransform = []string{"prefix=a_", "index"}
+	const in = "dir/file.txt"
+	assert.Equal(t, in, Path(ctx, in, false))
+}
+
+func TestRegexPath(t *testing.T) {
+	ctx, err := newOptions("all,regex=[\\.\\w]/ab")
+	require.NoError(t, err)
+
+	const in = "stories/The Quick Brown Fox!.txt"
+	const want = "ababababababab/ababab ababababab ababababab ababab!abababab"
+	assert.Equal(t, want, Path(ctx, in, false))
 }
 
 func TestTitlecase(t *testing.T) {
